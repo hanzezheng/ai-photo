@@ -1,0 +1,66 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: yipai
+      POSTGRES_PASSWORD: yipai
+      POSTGRES_DB: yipai
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yipai -d yipai"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build: ./server
+    environment:
+      DATABASE_URL: postgresql+psycopg://yipai:yipai@db:5432/yipai
+      REDIS_URL: redis://redis:6379/0
+      COMPOSE_INLINE: "false"
+      JWT_SECRET: dev-only-change-me
+      DATA_DIR: /data
+    volumes:
+      - uploads:/data
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: ./server
+    command: celery -A app.worker.celery_app worker --loglevel=INFO
+    environment:
+      DATABASE_URL: postgresql+psycopg://yipai:yipai@db:5432/yipai
+      REDIS_URL: redis://redis:6379/0
+      COMPOSE_INLINE: "false"
+      JWT_SECRET: dev-only-change-me
+      DATA_DIR: /data
+    volumes:
+      - uploads:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  uploads:
