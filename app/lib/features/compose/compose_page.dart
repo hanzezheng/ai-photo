@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 
 import '../../core/theme/app_theme.dart';
+import '../../data/api_client.dart';
 import '../../data/offline_layout.dart';
 import '../../domain/catalog.dart';
 import '../../domain/editor_document.dart';
@@ -56,42 +59,27 @@ class _ComposePageState extends ConsumerState<ComposePage> {
     _photo = await decodeUiImage(bytes);
     try {
       await ref.read(accountProvider.notifier).ensureGuest();
-      final api = ref.read(apiProvider);
-      final imageId = await api.upload(bytes);
-      var task = await api.createTask(imageId, category: _category, templateId: session.templateId);
-      var spins = 0;
-      while ((task['status'] == 'pending' || task['status'] == 'running') && spins < 60) {
-        if (mounted) {
-          setState(() {
-            _progress = (task['progress'] as num?)?.round() ?? _progress;
-            _step = _stepLabel(_progress);
-          });
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 400));
-        task = await api.getTask(task['id'].toString());
-        spins += 1;
+      try {
+        await _compose(bytes, session.templateId);
+      } on ApiException catch (error) {
+        if (error.status != 401) rethrow;
+        final stale = ref.read(accountProvider).token;
+        if (stale != null) await ref.read(accountProvider.notifier).clearExpiredToken(stale);
+        await ref.read(accountProvider.notifier).ensureGuest();
+        await _compose(bytes, session.templateId);
       }
-      if (task['status'] != 'succeeded') {
-        throw Exception(task['error']?.toString() ?? '配图失败');
+    } on ApiException catch (error) {
+      if (error.status >= 500) {
+        _useOffline(error.message);
+      } else {
+        _error = error.message;
       }
-      final schemes = (task['schemes'] as List).map((item) => EditorDocument.fromJson(Map<String, dynamic>.from(item as Map))).toList();
-      ref.read(sessionProvider.notifier).setResult(
-            analysis: Map<String, dynamic>.from(task['analysis'] as Map),
-            schemes: schemes,
-            taskId: task['id'].toString(),
-            imageId: imageId,
-          );
-      final analysis = task['analysis'] as Map;
-      final label = categoryLabels[analysis['category']] ?? '配图';
-      await ref.read(libraryProvider.notifier).remember('完成一次配图', '$label · ${schemes.length} 个方案');
-      await ref.read(accountProvider.notifier).refresh();
     } catch (error) {
-      ref.read(sessionProvider.notifier).setResult(
-            analysis: null,
-            schemes: offlineSchemes(),
-            notice: '配图服务暂不可用，先给你三个离线版式。',
-          );
-      _error = error.toString();
+      if (_isOfflineFailure(error)) {
+        _useOffline(error.toString());
+      } else {
+        _error = error.toString();
+      }
     }
     if (mounted) {
       setState(() {
@@ -99,6 +87,47 @@ class _ComposePageState extends ConsumerState<ComposePage> {
         _index = 0;
       });
     }
+  }
+
+  Future<void> _compose(Uint8List bytes, String? templateId) async {
+    final api = ref.read(apiProvider);
+    final imageId = await api.upload(bytes);
+    var task = await api.createTask(imageId, category: _category, templateId: templateId);
+    var spins = 0;
+    while ((task['status'] == 'pending' || task['status'] == 'running') && spins < 60) {
+      if (mounted) {
+        setState(() {
+          _progress = (task['progress'] as num?)?.round() ?? _progress;
+          _step = _stepLabel(_progress);
+        });
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      task = await api.getTask(task['id'].toString());
+      spins += 1;
+    }
+    if (task['status'] != 'succeeded') {
+      throw Exception(task['error']?.toString() ?? '配图失败');
+    }
+    final schemes = (task['schemes'] as List).map((item) => EditorDocument.fromJson(Map<String, dynamic>.from(item as Map))).toList();
+    ref.read(sessionProvider.notifier).setResult(
+          analysis: Map<String, dynamic>.from(task['analysis'] as Map),
+          schemes: schemes,
+          taskId: task['id'].toString(),
+          imageId: imageId,
+        );
+    final analysis = task['analysis'] as Map;
+    final label = categoryLabels[analysis['category']] ?? '配图';
+    await ref.read(libraryProvider.notifier).remember('完成一次配图', '$label · ${schemes.length} 个方案');
+    await ref.read(accountProvider.notifier).refresh();
+  }
+
+  void _useOffline(String message) {
+    ref.read(sessionProvider.notifier).setResult(
+          analysis: null,
+          schemes: offlineSchemes(),
+          notice: '配图服务暂不可用，先给你三个离线版式。',
+        );
+    _error = message;
   }
 
   @override
@@ -121,6 +150,11 @@ class _ComposePageState extends ConsumerState<ComposePage> {
               : ListView(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
                   children: [
+                    if (_error != null && session.notice == null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(_error!, style: const TextStyle(color: AppTheme.primary, height: 1.4)),
+                      ),
                     if (session.primary != null) _Original(bytes: session.primary!),
                     const SizedBox(height: 16),
                     _AnalysisCard(analysis: analysis, notice: session.notice, category: _category ?? analysis?['category']?.toString(), onCategory: (value) => _start(category: value)),
@@ -164,6 +198,8 @@ class _ComposePageState extends ConsumerState<ComposePage> {
     );
   }
 }
+
+bool _isOfflineFailure(Object error) => error is TimeoutException || error is http.ClientException;
 
 String _stepLabel(int progress) {
   if (progress >= 70) return '正在排列文字和贴纸';

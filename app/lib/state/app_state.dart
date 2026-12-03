@@ -61,9 +61,11 @@ class AccountController extends Notifier<AccountState> {
   }
 
   Future<void> refresh() async {
-    if (state.token == null) return;
+    final token = state.token;
+    if (token == null) return;
     try {
       final body = await ref.read(apiProvider).me();
+      if (state.token != token) return;
       state = state.copyWith(
         name: body['displayName']?.toString() ?? state.name,
         guest: body['guest'] == true,
@@ -72,7 +74,17 @@ class AccountController extends Notifier<AccountState> {
         email: body['email']?.toString(),
       );
       await ref.read(sharedPreferencesProvider).setString('display_name', state.name);
+    } on ApiException catch (error) {
+      if (error.status == 401) await clearExpiredToken(token);
     } catch (_) {}
+  }
+
+  Future<void> clearExpiredToken(String token) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (prefs.getString('token') != token) return;
+    await prefs.remove('token');
+    await prefs.remove('display_name');
+    if (state.token == token) state = const AccountState();
   }
 
   Future<void> logout() async {
