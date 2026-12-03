@@ -74,6 +74,29 @@ def test_failed_compose_refunds_quota(client, auth_header, monkeypatch):
     assert client.get("/api/v1/me", headers=auth_header).json()["quotaRemaining"] == 20
 
 
+def test_compose_runs_through_celery_eager(client, auth_header):
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    previous = settings.compose_inline
+    settings.compose_inline = False
+    celery_app.conf.task_always_eager = True
+    celery_app.conf.task_eager_propagates = True
+    try:
+        upload = client.post("/api/v1/images", files={"file": ("a.png", _png(), "image/png")}, headers=auth_header)
+        assert upload.status_code == 200, upload.text
+        created = client.post("/api/v1/compose-tasks", json={"imageId": upload.json()["id"]}, headers=auth_header)
+        assert created.status_code == 200, created.text
+        body = created.json()
+        assert body["status"] == "succeeded"
+        assert body["progress"] == 100
+        assert len(body["schemes"]) == 3
+    finally:
+        settings.compose_inline = previous
+        celery_app.conf.task_always_eager = False
+        celery_app.conf.task_eager_propagates = False
+
+
 def test_demo_login_and_worker_name(client):
     response = client.post("/api/v1/auth/login", json={"email": "demo@yipai.app", "password": "demo1234"})
     assert response.status_code == 200, response.text

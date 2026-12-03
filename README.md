@@ -53,7 +53,7 @@ flutter pub get
 flutter run -d web-server --web-port 8090 --dart-define=API_BASE=http://127.0.0.1:8000
 ```
 
-浏览器打开 `http://127.0.0.1:8090`。没有摄像头时，选图页可以用「试用示例照片」。演示账号是 `demo@yipai.app` / `demo1234`。
+浏览器打开 `http://127.0.0.1:8090`。没有摄像头时，选图页可以用「试用示例照片」。旋转后的预览会按转正后的比例放进圆角框，导出时优先唤起系统分享，不能分享时再下载。演示账号是 `demo@yipai.app` / `demo1234`。
 
 Android 和 iOS 工程已经生成。相机和相册权限写在对应的清单里。真机运行：
 

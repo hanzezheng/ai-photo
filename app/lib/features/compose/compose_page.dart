@@ -24,6 +24,8 @@ class _ComposePageState extends ConsumerState<ComposePage> {
   ui.Image? _photo;
   var _loading = true;
   var _index = 0;
+  var _progress = 0;
+  var _step = '正在上传照片';
   String? _error;
   String? _category;
 
@@ -46,6 +48,8 @@ class _ComposePageState extends ConsumerState<ComposePage> {
     setState(() {
       _loading = true;
       _error = null;
+      _progress = 0;
+      _step = '正在上传照片';
       if (category != null) _category = category;
     });
     _photo?.dispose();
@@ -56,7 +60,13 @@ class _ComposePageState extends ConsumerState<ComposePage> {
       final imageId = await api.upload(bytes);
       var task = await api.createTask(imageId, category: _category, templateId: session.templateId);
       var spins = 0;
-      while ((task['status'] == 'pending' || task['status'] == 'running') && spins < 40) {
+      while ((task['status'] == 'pending' || task['status'] == 'running') && spins < 60) {
+        if (mounted) {
+          setState(() {
+            _progress = (task['progress'] as num?)?.round() ?? _progress;
+            _step = _stepLabel(_progress);
+          });
+        }
         await Future<void>.delayed(const Duration(milliseconds: 400));
         task = await api.getTask(task['id'].toString());
         spins += 1;
@@ -105,7 +115,7 @@ class _ComposePageState extends ConsumerState<ComposePage> {
     return Scaffold(
       appBar: AppBar(title: const Text('AI 配图')),
       body: _loading
-          ? const _Loading()
+          ? _Loading(step: _step, progress: _progress)
           : schemes.isEmpty
               ? Center(child: Text(_error ?? '没有方案'))
               : ListView(
@@ -155,21 +165,40 @@ class _ComposePageState extends ConsumerState<ComposePage> {
   }
 }
 
+String _stepLabel(int progress) {
+  if (progress >= 70) return '正在排列文字和贴纸';
+  if (progress >= 15) return '正在识别色彩和留白';
+  return '正在上传照片';
+}
+
 class _Loading extends StatelessWidget {
-  const _Loading();
+  const _Loading({required this.step, required this.progress});
+
+  final String step;
+  final int progress;
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.all(28),
+    return Padding(
+      padding: const EdgeInsets.all(28),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          CircularProgressIndicator(color: AppTheme.primary),
-          SizedBox(height: 18),
-          Text('正在看这张照片', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-          SizedBox(height: 8),
-          Text('识别色彩和留白，再排出三种版式。', style: TextStyle(color: AppTheme.muted)),
+          const CircularProgressIndicator(color: AppTheme.primary),
+          const SizedBox(height: 18),
+          Text(step, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Text(progress > 0 ? '$progress%' : '识别色彩和留白，再排出三种版式。', style: const TextStyle(color: AppTheme.muted)),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: progress == 0 ? null : progress / 100,
+              minHeight: 6,
+              color: AppTheme.primary,
+              backgroundColor: AppTheme.apricot,
+            ),
+          ),
         ],
       ),
     );

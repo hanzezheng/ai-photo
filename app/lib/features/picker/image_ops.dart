@@ -26,6 +26,22 @@ Future<Uint8List> downscale(Uint8List bytes, {int maxSide = 1600}) async {
   return raw!.buffer.asUint8List();
 }
 
+class PreparedPhoto {
+  const PreparedPhoto(this.bytes, this.width, this.height);
+
+  final Uint8List bytes;
+  final int width;
+  final int height;
+}
+
+Future<PreparedPhoto> preparePhoto(Uint8List raw) async {
+  final bytes = await downscale(raw);
+  final image = await decodeUiImage(bytes);
+  final photo = PreparedPhoto(bytes, image.width, image.height);
+  image.dispose();
+  return photo;
+}
+
 Future<Uint8List> bakeImage(Uint8List bytes, {required int quarterTurns, required ui.Rect crop}) async {
   final source = await decodeUiImage(bytes);
   final turns = quarterTurns % 4;

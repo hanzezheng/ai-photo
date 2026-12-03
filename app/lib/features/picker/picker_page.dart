@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,7 +16,7 @@ class PickerPage extends ConsumerStatefulWidget {
 }
 
 class _PickerPageState extends ConsumerState<PickerPage> {
-  final _photos = <Uint8List>[];
+  final _photos = <PreparedPhoto>[];
   var _index = 0;
   var _turns = 0;
   var _crop = const Rect.fromLTWH(0, 0, 1, 1);
@@ -42,9 +40,9 @@ class _PickerPageState extends ConsumerState<PickerPage> {
       final picker = ImagePicker();
       final files = source == ImageSource.camera ? [await picker.pickImage(source: source, imageQuality: 92)].whereType<XFile>().toList() : await picker.pickMultiImage(imageQuality: 92);
       if (files.isEmpty) return;
-      final next = <Uint8List>[];
+      final next = <PreparedPhoto>[];
       for (final file in files) {
-        next.add(await downscale(await file.readAsBytes()));
+        next.add(await preparePhoto(await file.readAsBytes()));
       }
       setState(() {
         _photos.addAll(next);
@@ -59,8 +57,10 @@ class _PickerPageState extends ConsumerState<PickerPage> {
 
   Future<void> _sample() async {
     final data = await rootBundle.load('assets/sample.png');
+    final photo = await preparePhoto(data.buffer.asUint8List());
+    if (!mounted) return;
     setState(() {
-      _photos.add(data.buffer.asUint8List());
+      _photos.add(photo);
       _index = _photos.length - 1;
       _resetCrop();
     });
@@ -75,8 +75,8 @@ class _PickerPageState extends ConsumerState<PickerPage> {
     if (_photos.isEmpty || _busy) return;
     setState(() => _busy = true);
     try {
-      final baked = await bakeImage(_photos[_index], quarterTurns: _turns, crop: _crop);
-      final photos = [..._photos];
+      final baked = await bakeImage(_photos[_index].bytes, quarterTurns: _turns, crop: _crop);
+      final photos = [for (final photo in _photos) photo.bytes];
       photos[_index] = baked;
       ref.read(sessionProvider.notifier).setPhotos(photos, index: _index);
       if (!mounted) return;
@@ -117,7 +117,7 @@ class _PickerPageState extends ConsumerState<PickerPage> {
   }
 
   Widget _editor() {
-    final bytes = _photos[_index];
+    final shot = _photos[_index];
     return Column(
       children: [
         Expanded(
@@ -125,37 +125,51 @@ class _PickerPageState extends ConsumerState<PickerPage> {
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                return GestureDetector(
-                  onPanStart: (details) {
-                    final box = context.findRenderObject() as RenderBox;
-                    final local = box.globalToLocal(details.globalPosition);
-                    final handle = Offset(_crop.right * box.size.width, _crop.bottom * box.size.height);
-                    _resize = (local - handle).distance < 36;
-                  },
-                  onPanUpdate: (details) {
-                    final box = context.findRenderObject() as RenderBox;
-                    final dx = details.delta.dx / box.size.width;
-                    final dy = details.delta.dy / box.size.height;
-                    setState(() {
-                      if (_resize) {
-                        _crop = Rect.fromLTWH(_crop.left, _crop.top, (_crop.width + dx).clamp(0.25, 1 - _crop.left), (_crop.height + dy).clamp(0.25, 1 - _crop.top));
-                      } else {
-                        final left = (_crop.left + dx).clamp(0.0, 1 - _crop.width);
-                        final top = (_crop.top + dy).clamp(0.0, 1 - _crop.height);
-                        _crop = Rect.fromLTWH(left, top, _crop.width, _crop.height);
-                      }
-                    });
-                  },
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24)),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(24),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Transform.rotate(angle: _turns * math.pi / 2, child: Image.memory(bytes, fit: BoxFit.contain)),
-                          CustomPaint(painter: _CropPainter(_crop)),
-                        ],
+                final swap = _turns.isOdd;
+                final aspect = swap ? shot.height / shot.width : shot.width / shot.height;
+                var width = constraints.maxWidth;
+                var height = width / aspect;
+                if (height > constraints.maxHeight) {
+                  height = constraints.maxHeight;
+                  width = height * aspect;
+                }
+                return Center(
+                  child: GestureDetector(
+                    onPanStart: (details) {
+                      final handle = Offset(_crop.right * width, _crop.bottom * height);
+                      _resize = (details.localPosition - handle).distance < 36;
+                    },
+                    onPanUpdate: (details) {
+                      final dx = details.delta.dx / width;
+                      final dy = details.delta.dy / height;
+                      setState(() {
+                        if (_resize) {
+                          _crop = Rect.fromLTWH(_crop.left, _crop.top, (_crop.width + dx).clamp(0.25, 1 - _crop.left), (_crop.height + dy).clamp(0.25, 1 - _crop.top));
+                        } else {
+                          final left = (_crop.left + dx).clamp(0.0, 1 - _crop.width);
+                          final top = (_crop.top + dy).clamp(0.0, 1 - _crop.height);
+                          _crop = Rect.fromLTWH(left, top, _crop.width, _crop.height);
+                        }
+                      });
+                    },
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24)),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(24),
+                        child: SizedBox(
+                          width: width,
+                          height: height,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              RotatedBox(
+                                quarterTurns: _turns,
+                                child: Image.memory(shot.bytes, fit: BoxFit.cover),
+                              ),
+                              CustomPaint(painter: _CropPainter(_crop)),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -175,6 +189,7 @@ class _PickerPageState extends ConsumerState<PickerPage> {
               if (index == _photos.length) {
                 return IconButton.filledTonal(onPressed: () => _pick(ImageSource.gallery), icon: const Icon(Icons.add));
               }
+              final selected = index == _index;
               return GestureDetector(
                 onTap: () => setState(() {
                   _index = index;
@@ -182,13 +197,17 @@ class _PickerPageState extends ConsumerState<PickerPage> {
                 }),
                 child: Container(
                   width: 64,
+                  height: 64,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: index == _index ? AppTheme.primary : Colors.transparent, width: 2),
+                    border: Border.all(color: selected ? AppTheme.primary : Colors.transparent, width: 2),
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
-                    child: Transform.rotate(angle: index == _index ? _turns * math.pi / 2 : 0, child: Image.memory(_photos[index], fit: BoxFit.cover)),
+                    child: RotatedBox(
+                      quarterTurns: selected ? _turns : 0,
+                      child: Image.memory(_photos[index].bytes, fit: BoxFit.contain),
+                    ),
                   ),
                 ),
               );
