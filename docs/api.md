@@ -21,7 +21,7 @@
 - `POST /compose-tasks` 创建任务。可选 `category`（travel、food、pet、daily、portrait、festival）和 `templateId`。
 - `GET /compose-tasks/{id}` 查询进度。成功时 `schemes` 是三份编辑文档，`analysis` 带主体、留白、颜色、场景和置信度。
 - `POST /compose-tasks/{id}/retry` 失败或想重做时重试。失败会退回额度。
-- `GET /compose-tasks` 当前用户的任务历史。
+- `GET /compose-tasks` 当前用户的任务历史，含 `createdAt`。
 
 默认视觉实现是本机的 Pillow / OpenCV：主色、明暗、主体大致区域、留白方向，以及带置信度的场景猜测。配置 `VISION_URL` 后改为调用外部视觉模型，业务代码不写死厂商。文案和图生图同样通过 `COPY_URL`、`IMAGE_GEN_URL` 替换。未配置时使用本地文案，不调用图生图。
 
@@ -30,7 +30,7 @@
 - `GET /templates` 模板列表，含是否收藏。
 - `POST /templates/{id}/favorite` 与 `DELETE` 收藏或取消。
 - `PUT /projects/{id}` 保存编辑文档。
-- `GET /projects` 作品列表。
+- `GET /projects` 当前用户的作品列表，含标题、风格、编辑文档、`sourceImageId` 和 `updatedAt`。
 - `POST /projects/{id}/exports` 记录一次高清导出。像素由客户端按同一份文档渲染，保证预览和成片一致。
 
 ## 编辑文档

@@ -28,6 +28,9 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   EditorController? _controller;
   ui.Image? _photo;
   Uint8List? _photoBytes;
+  String? _projectId;
+  String? _imageId;
+  String? _taskId;
   var _exporting = false;
   Offset? _startFocal;
   EditorLayer? _base;
@@ -41,6 +44,9 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     if (document != null) {
       _controller = EditorController(document)..addListener(() => setState(() {}));
       _photoBytes = session.editingPhoto;
+      _projectId = session.projectId;
+      _imageId = session.imageId;
+      _taskId = session.taskId;
       if (_photoBytes != null) {
         decodeUiImage(_photoBytes!).then((image) {
           if (mounted) setState(() => _photo = image);
@@ -65,23 +71,26 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       final filename = 'yipai-${DateTime.now().millisecondsSinceEpoch}.png';
       final where = await deliverImage(png, filename);
       final titleLayer = controller.document.layers.where((layer) => layer.type == LayerType.text).firstOrNull;
-      final id = const Uuid().v4();
+      final id = _projectId ?? const Uuid().v4();
+      _projectId = id;
+      final title = titleLayer?.text ?? '未命名作品';
       await ref.read(libraryProvider.notifier).addArtwork(
             Artwork(
               id: id,
-              title: titleLayer?.text ?? '未命名作品',
+              title: title,
               style: controller.document.style,
               createdAt: DateTime.now().toIso8601String(),
               previewBase64: base64Encode(png),
               documentJson: controller.document.snapshot,
               photoBase64: _photoBytes == null ? null : base64Encode(_photoBytes!),
+              sourceImageId: _imageId,
+              taskId: _taskId,
             ),
           );
-      final session = ref.read(sessionProvider);
       try {
         final api = ref.read(apiProvider);
         await ref.read(accountProvider.notifier).ensureGuest();
-        await api.saveProject(id: id, title: titleLayer?.text ?? '未命名作品', document: controller.document.toJson(), style: controller.document.style, imageId: session.imageId, taskId: session.taskId);
+        await api.saveProject(id: id, title: title, document: controller.document.toJson(), style: controller.document.style, imageId: _imageId, taskId: _taskId);
         await api.recordExport(id, controller.document.canvasWidth, controller.document.canvasHeight);
       } catch (_) {}
       if (!mounted) return;
@@ -101,6 +110,10 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       _photo = image;
       _photoBytes = bytes;
     });
+    try {
+      await ref.read(accountProvider.notifier).ensureGuest();
+      _imageId = await ref.read(apiProvider).upload(bytes);
+    } catch (_) {}
   }
 
   @override

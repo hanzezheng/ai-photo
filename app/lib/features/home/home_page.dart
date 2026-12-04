@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/catalog.dart';
 import '../../state/app_state.dart';
+import '../library/open_artwork.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
@@ -88,7 +89,7 @@ class HomePage extends ConsumerWidget {
                 itemBuilder: (context, index) {
                   final artwork = artworks[index];
                   return GestureDetector(
-                    onTap: () => context.push('/works'),
+                    onTap: () => openArtwork(context, ref, artwork),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(20),
                       child: AspectRatio(

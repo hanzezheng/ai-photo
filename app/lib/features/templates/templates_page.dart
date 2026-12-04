@@ -31,7 +31,7 @@ class _TemplatesPageState extends ConsumerState<TemplatesPage> {
       final rows = await ref.read(apiProvider).templates();
       final templates = rows.map((item) => DesignTemplate.fromJson(Map<String, dynamic>.from(item as Map))).toList();
       final favorites = templates.where((item) => rows.any((raw) => raw['id'] == item.id && raw['favorite'] == true)).map((item) => item.id).toSet();
-      ref.read(libraryProvider.notifier).setTemplates(templates, favorites);
+      await ref.read(libraryProvider.notifier).setTemplates(templates, favorites);
     } catch (_) {}
   }
 
