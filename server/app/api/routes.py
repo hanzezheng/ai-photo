@@ -1,4 +1,4 @@
-from datetime import timezone
+from datetime import datetime, timezone
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, File, UploadFile
@@ -57,6 +57,12 @@ def _me(user: User, db: Session) -> MeOut:
     )
 
 
+def _iso(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
 def _task_out(task: ComposeTask) -> ComposeOut:
     return ComposeOut(
         id=task.id,
@@ -67,6 +73,7 @@ def _task_out(task: ComposeTask) -> ComposeOut:
         image_id=task.image_id,
         analysis=task.analysis_json,
         schemes=task.schemes_json,
+        created_at=_iso(task.created_at),
     )
 
 
@@ -248,9 +255,6 @@ def remove_favorite(template_id: str, user: User = Depends(get_current_user), db
 
 
 def _project_out(row: Project) -> ProjectOut:
-    updated = row.updated_at
-    if updated.tzinfo is None:
-        updated = updated.replace(tzinfo=timezone.utc)
     return ProjectOut(
         id=row.id,
         title=row.title,
@@ -258,7 +262,7 @@ def _project_out(row: Project) -> ProjectOut:
         document=row.document_json,
         source_image_id=row.source_image_id,
         task_id=row.task_id,
-        updated_at=updated.isoformat(),
+        updated_at=_iso(row.updated_at),
     )
 
 

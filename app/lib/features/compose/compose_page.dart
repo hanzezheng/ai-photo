@@ -117,7 +117,7 @@ class _ComposePageState extends ConsumerState<ComposePage> {
         );
     final analysis = task['analysis'] as Map;
     final label = categoryLabels[analysis['category']] ?? '配图';
-    await ref.read(libraryProvider.notifier).remember('完成一次配图', '$label · ${schemes.length} 个方案');
+    await ref.read(libraryProvider.notifier).remember('完成一次配图', '$label · ${schemes.length} 个方案', id: task['id'].toString());
     await ref.read(accountProvider.notifier).refresh();
   }
 

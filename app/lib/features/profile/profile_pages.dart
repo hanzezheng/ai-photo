@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,8 +6,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../domain/catalog.dart';
-import '../../domain/editor_document.dart';
 import '../../state/app_state.dart';
+import '../library/open_artwork.dart';
 
 class ProfilePage extends ConsumerWidget {
   const ProfilePage({super.key});
@@ -92,15 +91,7 @@ class WorksPage extends ConsumerWidget {
               itemBuilder: (context, index) {
                 final artwork = artworks[index];
                 return GestureDetector(
-                  onTap: () {
-                    final document = EditorDocument.decode(artwork.documentJson);
-                    Uint8List? photo;
-                    if (artwork.photoBase64 != null && artwork.photoBase64!.isNotEmpty) {
-                      photo = base64Decode(artwork.photoBase64!);
-                    }
-                    ref.read(sessionProvider.notifier).edit(document, photo: photo);
-                    context.push('/editor');
-                  },
+                  onTap: () => openArtwork(context, ref, artwork),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(20),
                     child: artwork.previewBase64.isEmpty
@@ -164,7 +155,7 @@ class HistoryPage extends ConsumerWidget {
               itemBuilder: (context, index) {
                 final item = history[index];
                 return SoftCard(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(item.title, style: const TextStyle(fontWeight: FontWeight.w800)), const SizedBox(height: 4), Text(item.detail, style: const TextStyle(color: AppTheme.muted)), const SizedBox(height: 4), Text(item.createdAt, style: const TextStyle(fontSize: 12, color: AppTheme.muted))]),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(item.title, style: const TextStyle(fontWeight: FontWeight.w800)), const SizedBox(height: 4), Text(item.detail, style: const TextStyle(color: AppTheme.muted)), const SizedBox(height: 4), Text(formatWhen(item.createdAt), style: const TextStyle(fontSize: 12, color: AppTheme.muted))]),
                 );
               },
             ),
@@ -270,4 +261,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
     );
   }
+}
+
+String formatWhen(String raw) {
+  final parsed = DateTime.tryParse(raw);
+  if (parsed == null) return raw;
+  final local = parsed.toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
 }

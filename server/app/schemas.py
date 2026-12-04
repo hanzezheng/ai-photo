@@ -55,6 +55,7 @@ class ComposeOut(APIModel):
     image_id: str
     analysis: dict | None = None
     schemes: list[dict] | None = None
+    created_at: str
 
 
 class ProjectIn(APIModel):

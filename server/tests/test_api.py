@@ -41,6 +41,19 @@ def test_guest_compose_project_and_export(client, auth_header):
     assert saved.status_code == 200, saved.text
     exported = client.post(f"/api/v1/projects/{project_id}/exports", json={"width": 1080, "height": 1350}, headers=auth_header)
     assert exported.status_code == 200
+    listed = client.get("/api/v1/projects", headers=auth_header)
+    assert listed.status_code == 200
+    assert listed.json()[0]["id"] == project_id
+    assert listed.json()[0]["title"] == "旅途"
+    assert listed.json()[0]["sourceImageId"] == image_id
+    assert client.get("/api/v1/projects", headers=other_header).json() == []
+    content = client.get(f"/api/v1/images/{image_id}/content", headers=auth_header)
+    assert content.status_code == 200
+    assert content.content.startswith(b"\x89PNG")
+    tasks = client.get("/api/v1/compose-tasks", headers=auth_header)
+    assert tasks.status_code == 200
+    assert tasks.json()[0]["id"] == body["id"]
+    assert tasks.json()[0]["createdAt"]
     templates = client.get("/api/v1/templates", headers=auth_header)
     assert templates.status_code == 200
     assert len(templates.json()) >= 12

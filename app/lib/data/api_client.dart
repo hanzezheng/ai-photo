@@ -69,6 +69,26 @@ class ApiClient {
     return jsonDecode(body) as List<dynamic>;
   }
 
+  Future<List<dynamic>> projects() async {
+    final body = await _sendRaw(() => http.get(Uri.parse('$baseUrl/api/v1/projects'), headers: _auth));
+    return jsonDecode(body) as List<dynamic>;
+  }
+
+  Future<List<dynamic>> tasks() async {
+    final body = await _sendRaw(() => http.get(Uri.parse('$baseUrl/api/v1/compose-tasks'), headers: _auth));
+    return jsonDecode(body) as List<dynamic>;
+  }
+
+  Future<Uint8List> imageContent(String id) async {
+    final response = await http.get(Uri.parse('$baseUrl/api/v1/images/$id/content'), headers: _auth).timeout(const Duration(seconds: 20));
+    if (response.statusCode >= 400) {
+      final dynamic body = response.bodyBytes.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
+      final message = body is Map && body['message'] is String ? body['message'] as String : '图片读取失败';
+      throw ApiException(message, response.statusCode);
+    }
+    return response.bodyBytes;
+  }
+
   Future<void> setFavorite(String id, bool favorite) async {
     final uri = Uri.parse('$baseUrl/api/v1/templates/$id/favorite');
     await _send(() => favorite ? http.post(uri, headers: _auth) : http.delete(uri, headers: _auth));

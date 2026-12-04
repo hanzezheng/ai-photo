@@ -58,6 +58,7 @@ class AccountController extends Notifier<AccountState> {
   Future<void> login(String email, String password) async {
     final body = await ref.read(apiProvider).login(email, password);
     await _apply(body);
+    await refresh();
   }
 
   Future<void> refresh() async {
@@ -74,6 +75,11 @@ class AccountController extends Notifier<AccountState> {
         email: body['email']?.toString(),
       );
       await ref.read(sharedPreferencesProvider).setString('display_name', state.name);
+      final userId = body['userId']?.toString();
+      if (userId != null && userId.isNotEmpty) {
+        await ref.read(sharedPreferencesProvider).setString('user_id', userId);
+        await ref.read(libraryProvider.notifier).bindAccount(userId);
+      }
     } on ApiException catch (error) {
       if (error.status == 401) await clearExpiredToken(token);
     } catch (_) {}
@@ -84,36 +90,56 @@ class AccountController extends Notifier<AccountState> {
     if (prefs.getString('token') != token) return;
     await prefs.remove('token');
     await prefs.remove('display_name');
+    await prefs.remove('user_id');
     if (state.token == token) state = const AccountState();
+    ref.read(libraryProvider.notifier).showSignedOut();
   }
 
   Future<void> logout() async {
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs.remove('token');
     await prefs.remove('display_name');
+    await prefs.remove('user_id');
     state = const AccountState();
+    ref.read(libraryProvider.notifier).showSignedOut();
   }
 
   Future<void> _apply(Map<String, dynamic> body) async {
     final token = body['accessToken'].toString();
     final name = body['displayName']?.toString() ?? '访客';
+    final userId = body['userId']?.toString();
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs.setString('token', token);
     await prefs.setString('display_name', name);
+    if (userId != null && userId.isNotEmpty) await prefs.setString('user_id', userId);
     state = AccountState(
       token: token,
       name: name,
       guest: body['guest'] == true,
       remaining: (body['quotaRemaining'] as num?)?.toInt() ?? 20,
       total: (body['quotaTotal'] as num?)?.toInt() ?? 20,
+      email: body['email']?.toString(),
     );
+    if (userId != null && userId.isNotEmpty) {
+      await ref.read(libraryProvider.notifier).bindAccount(userId);
+    }
   }
 }
 
 final accountProvider = NotifierProvider<AccountController, AccountState>(AccountController.new);
 
 class Artwork {
-  Artwork({required this.id, required this.title, required this.style, required this.createdAt, required this.previewBase64, required this.documentJson, this.photoBase64});
+  Artwork({
+    required this.id,
+    required this.title,
+    required this.style,
+    required this.createdAt,
+    required this.previewBase64,
+    required this.documentJson,
+    this.photoBase64,
+    this.sourceImageId,
+    this.taskId,
+  });
 
   final String id;
   final String title;
@@ -122,6 +148,8 @@ class Artwork {
   final String previewBase64;
   final String documentJson;
   final String? photoBase64;
+  final String? sourceImageId;
+  final String? taskId;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -131,6 +159,8 @@ class Artwork {
         'previewBase64': previewBase64,
         'documentJson': documentJson,
         'photoBase64': photoBase64,
+        'sourceImageId': sourceImageId,
+        'taskId': taskId,
       };
 
   factory Artwork.fromJson(Map<String, dynamic> json) => Artwork(
@@ -141,7 +171,61 @@ class Artwork {
         previewBase64: json['previewBase64']?.toString() ?? '',
         documentJson: json['documentJson']?.toString() ?? '{}',
         photoBase64: json['photoBase64']?.toString(),
+        sourceImageId: json['sourceImageId']?.toString(),
+        taskId: json['taskId']?.toString(),
       );
+}
+
+List<Artwork> mergeArtworks(List<Artwork> local, List<dynamic> remote) {
+  final byId = {for (final item in local) item.id: item};
+  final seen = <String>{};
+  final merged = <Artwork>[];
+  for (final item in remote) {
+    final raw = Map<String, dynamic>.from(item as Map);
+    final id = raw['id'].toString();
+    seen.add(id);
+    final existing = byId[id];
+    final document = raw['document'];
+    merged.add(
+      Artwork(
+        id: id,
+        title: raw['title']?.toString() ?? existing?.title ?? '未命名作品',
+        style: raw['style']?.toString() ?? existing?.style ?? 'minimal',
+        createdAt: raw['updatedAt']?.toString() ?? existing?.createdAt ?? '',
+        previewBase64: existing?.previewBase64 ?? '',
+        documentJson: document is Map ? jsonEncode(document) : existing?.documentJson ?? '{}',
+        photoBase64: existing?.photoBase64,
+        sourceImageId: raw['sourceImageId']?.toString() ?? existing?.sourceImageId,
+        taskId: raw['taskId']?.toString() ?? existing?.taskId,
+      ),
+    );
+  }
+  for (final item in local) {
+    if (!seen.contains(item.id)) merged.add(item);
+  }
+  return merged;
+}
+
+HistoryItem historyFromTask(Map<String, dynamic> raw) {
+  final status = raw['status']?.toString() ?? '';
+  final analysis = raw['analysis'];
+  final category = analysis is Map ? analysis['category']?.toString() : null;
+  final label = categoryLabels[category] ?? '配图';
+  final title = switch (status) {
+    'succeeded' => '完成一次配图',
+    'failed' => '配图没有完成',
+    'running' || 'pending' => '正在配图',
+    _ => '配图',
+  };
+  final error = raw['error']?.toString();
+  final detail = error != null && error.isNotEmpty ? '$label · $error' : label;
+  return HistoryItem(id: raw['id'].toString(), title: title, detail: detail, createdAt: raw['createdAt']?.toString() ?? '');
+}
+
+List<HistoryItem> mergeHistory(List<HistoryItem> local, List<dynamic> remote) {
+  final fromServer = remote.map((item) => historyFromTask(Map<String, dynamic>.from(item as Map))).toList();
+  final remoteIds = fromServer.map((item) => item.id).toSet();
+  return [...local.where((item) => !remoteIds.contains(item.id)), ...fromServer].take(30).toList();
 }
 
 class HistoryItem {
@@ -171,36 +255,91 @@ class LibraryState {
   final List<DesignTemplate> templates;
 }
 
+LibraryState readLibraryCache(SharedPreferences prefs, String? userId) {
+  if (userId != null) {
+    final raw = prefs.getString('library_$userId');
+    if (raw == null) return const LibraryState();
+    final blob = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    final artworks = (blob['artworks'] as List? ?? const []).map((item) => Artwork.fromJson(Map<String, dynamic>.from(item as Map))).toList();
+    final history = (blob['history'] as List? ?? const []).map((item) => HistoryItem.fromJson(Map<String, dynamic>.from(item as Map))).toList();
+    final favorites = (blob['favorites'] as List? ?? const []).map((item) => item.toString()).toSet();
+    return LibraryState(artworks: artworks, favorites: favorites, history: history);
+  }
+  List<Artwork> artworks = const [];
+  List<HistoryItem> history = const [];
+  final rawArt = prefs.getString('artworks');
+  final rawHistory = prefs.getString('history');
+  if (rawArt != null) {
+    artworks = (jsonDecode(rawArt) as List).map((item) => Artwork.fromJson(Map<String, dynamic>.from(item as Map))).toList();
+  }
+  if (rawHistory != null) {
+    history = (jsonDecode(rawHistory) as List).map((item) => HistoryItem.fromJson(Map<String, dynamic>.from(item as Map))).toList();
+  }
+  return LibraryState(artworks: artworks, favorites: prefs.getStringList('favorites')?.toSet() ?? {}, history: history);
+}
+
 class LibraryController extends Notifier<LibraryState> {
   static const _uuid = Uuid();
+  String? _userId;
 
   @override
   LibraryState build() {
     final prefs = ref.watch(sharedPreferencesProvider);
-    List<Artwork> artworks = const [];
-    List<HistoryItem> history = const [];
-    final rawArt = prefs.getString('artworks');
-    final rawHistory = prefs.getString('history');
-    if (rawArt != null) {
-      artworks = (jsonDecode(rawArt) as List).map((item) => Artwork.fromJson(Map<String, dynamic>.from(item as Map))).toList();
-    }
-    if (rawHistory != null) {
-      history = (jsonDecode(rawHistory) as List).map((item) => HistoryItem.fromJson(Map<String, dynamic>.from(item as Map))).toList();
-    }
-    return LibraryState(artworks: artworks, favorites: prefs.getStringList('favorites')?.toSet() ?? {}, history: history);
+    _userId = prefs.getString('user_id');
+    return readLibraryCache(prefs, _userId);
   }
 
-  Future<void> remember(String title, String detail) async {
+  Future<void> bindAccount(String userId) async {
+    final switching = _userId != null && _userId != userId;
+    _userId = userId;
+    if (switching) {
+      state = readLibraryCache(ref.read(sharedPreferencesProvider), userId);
+    }
+    await sync();
+  }
+
+  void showSignedOut() {
+    _userId = null;
+    state = const LibraryState();
+  }
+
+  Future<void> sync() async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final userId = _userId ?? prefs.getString('user_id');
+    if (userId == null || ref.read(apiProvider).token == null) return;
+    _userId = userId;
+    try {
+      final api = ref.read(apiProvider);
+      final projectRows = await api.projects();
+      final taskRows = await api.tasks();
+      final templateRows = await api.templates();
+      if (_userId != userId) return;
+      final templates = templateRows.map((item) => DesignTemplate.fromJson(Map<String, dynamic>.from(item as Map))).toList();
+      final favorites = templateRows.where((item) => item is Map && item['favorite'] == true).map((item) => (item as Map)['id'].toString()).toSet();
+      state = LibraryState(
+        artworks: mergeArtworks(state.artworks, projectRows),
+        favorites: favorites,
+        history: mergeHistory(state.history, taskRows),
+        templates: templates.isEmpty ? state.templates : templates,
+      );
+      await _save();
+    } on ApiException {
+      return;
+    } catch (_) {}
+  }
+
+  Future<void> remember(String title, String detail, {String? id}) async {
+    final itemId = id ?? _uuid.v4();
     final next = [
-      HistoryItem(id: _uuid.v4(), title: title, detail: detail, createdAt: DateTime.now().toIso8601String()),
-      ...state.history,
+      HistoryItem(id: itemId, title: title, detail: detail, createdAt: DateTime.now().toIso8601String()),
+      ...state.history.where((item) => item.id != itemId),
     ].take(30).toList();
     state = LibraryState(artworks: state.artworks, favorites: state.favorites, history: next, templates: state.templates);
     await _save();
   }
 
   Future<void> addArtwork(Artwork artwork) async {
-    final next = [artwork, ...state.artworks.where((item) => item.id != artwork.id)].take(6).toList();
+    final next = [artwork, ...state.artworks.where((item) => item.id != artwork.id)];
     state = LibraryState(artworks: next, favorites: state.favorites, history: state.history, templates: state.templates);
     await _save();
   }
@@ -214,25 +353,44 @@ class LibraryController extends Notifier<LibraryState> {
       next.remove(id);
     }
     state = LibraryState(artworks: state.artworks, favorites: next, history: state.history, templates: state.templates);
-    await ref.read(sharedPreferencesProvider).setStringList('favorites', next.toList());
+    await _save();
     try {
       await ref.read(apiProvider).setFavorite(id, willAdd);
     } catch (_) {}
   }
 
-  void setTemplates(List<DesignTemplate> templates, Set<String> favorites) {
+  Future<void> setTemplates(List<DesignTemplate> templates, Set<String> favorites) async {
     state = LibraryState(artworks: state.artworks, favorites: favorites, history: state.history, templates: templates);
-    ref.read(sharedPreferencesProvider).setStringList('favorites', favorites.toList());
+    await _save();
   }
 
   Future<void> _save() async {
     final prefs = ref.read(sharedPreferencesProvider);
-    await prefs.setString('history', jsonEncode(state.history.map((item) => item.toJson()).toList()));
+    final userId = _userId ?? prefs.getString('user_id');
+    final history = jsonEncode(state.history.map((item) => item.toJson()).toList());
+    final favorites = state.favorites.toList();
+    Future<void> write(List<Artwork> artworks) async {
+      final payload = jsonEncode({
+        'artworks': artworks.map((item) => item.toJson()..remove('photoBase64')).toList(),
+        'history': jsonDecode(history),
+        'favorites': favorites,
+      });
+      if (userId == null) {
+        await prefs.setString('artworks', jsonEncode(artworks.map((item) => item.toJson()..remove('photoBase64')).toList()));
+        await prefs.setString('history', history);
+        await prefs.setStringList('favorites', favorites);
+        return;
+      }
+      await prefs.setString('library_$userId', payload);
+    }
+
     try {
-      await prefs.setString('artworks', jsonEncode(state.artworks.map((item) => item.toJson()).toList()));
+      await write(state.artworks);
     } catch (_) {
-      final slim = state.artworks.map((item) => Artwork(id: item.id, title: item.title, style: item.style, createdAt: item.createdAt, previewBase64: '', documentJson: item.documentJson)).toList();
-      await prefs.setString('artworks', jsonEncode(slim.map((item) => item.toJson()).toList()));
+      final slim = state.artworks
+          .map((item) => Artwork(id: item.id, title: item.title, style: item.style, createdAt: item.createdAt, previewBase64: '', documentJson: item.documentJson, sourceImageId: item.sourceImageId, taskId: item.taskId))
+          .toList();
+      await write(slim);
     }
   }
 }
@@ -250,6 +408,7 @@ class SessionState {
     this.notice,
     this.taskId,
     this.imageId,
+    this.projectId,
     this.editing,
     this.editingPhoto,
   });
@@ -263,6 +422,7 @@ class SessionState {
   final String? notice;
   final String? taskId;
   final String? imageId;
+  final String? projectId;
   final EditorDocument? editing;
   final Uint8List? editingPhoto;
 
@@ -309,6 +469,7 @@ class SessionController extends Notifier<SessionState> {
       notice: state.notice,
       taskId: state.taskId,
       imageId: state.imageId,
+      projectId: state.projectId,
       editing: state.editing,
       editingPhoto: state.editingPhoto,
     );
@@ -327,6 +488,23 @@ class SessionController extends Notifier<SessionState> {
       imageId: state.imageId,
       editing: document,
       editingPhoto: photo ?? state.primary,
+    );
+  }
+
+  void openSaved(EditorDocument document, {Uint8List? photo, String? projectId, String? imageId, String? taskId}) {
+    state = SessionState(
+      photos: state.photos,
+      index: state.index,
+      templateId: state.templateId,
+      analysis: state.analysis,
+      schemes: state.schemes,
+      schemeIndex: state.schemeIndex,
+      notice: state.notice,
+      taskId: taskId,
+      imageId: imageId,
+      projectId: projectId,
+      editing: document,
+      editingPhoto: photo,
     );
   }
 }

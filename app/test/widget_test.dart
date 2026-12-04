@@ -16,5 +16,10 @@ void main() {
     expect(find.text('相册'), findsOneWidget);
     expect(find.text('从模板开始'), findsOneWidget);
     expect(find.text('模板'), findsWidgets);
+
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    expect(find.text('我的作品'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
